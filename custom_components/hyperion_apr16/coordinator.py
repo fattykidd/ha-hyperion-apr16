@@ -169,6 +169,9 @@ class HyperionDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         slot = state.get("active_slot")
         if isinstance(slot, int) and not isinstance(slot, bool):
             changes["active_slot"] = slot
+            known = (self.data or {}).get("dirac_slot_names")
+            if slot >= 0 and known and slot not in known:
+                self._schedule_full_refresh()  # a slot we have no name for: it was probably just calibrated
         filtering = state.get("filtering_enabled")
         if isinstance(filtering, bool):
             changes["dirac_active"] = filtering

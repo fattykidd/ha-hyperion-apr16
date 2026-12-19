@@ -137,26 +137,30 @@ async def test_dirac_filtering_is_unknown_when_the_processor_cannot_be_reached()
 class FakeAtlasPostResponse:
     status = 200
 
+    def __init__(self, body: bytes = b"LOUDNESS") -> None:
+        self._body = body
+
     async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
         return None
 
-    async def text(self) -> str:
-        return "LOUDNESS"
+    async def read(self) -> bytes:
+        return self._body
 
     def raise_for_status(self) -> None:
         return None
 
 
 class RecordingSession:
-    def __init__(self) -> None:
+    def __init__(self, reply: bytes = b"LOUDNESS") -> None:
+        self.reply = reply
         self.posts: list[tuple[str, bytes]] = []
 
     def post(self, url: str, **kwargs: Any) -> FakeAtlasPostResponse:
         self.posts.append((url, kwargs["data"]))
-        return FakeAtlasPostResponse()
+        return FakeAtlasPostResponse(self.reply)
 
 
 @pytest.mark.parametrize(("enabled", "body"), [(True, bytes.fromhex("0801")), (False, b"")])
@@ -191,3 +195,41 @@ async def test_firmware_without_a_video_format_endpoint_does_not_break_the_statu
     device._send_request = AsyncMock(side_effect=ClientConnectionError("404"))
 
     assert await device.async_get_video_format() == "Unknown"
+
+
+def slot_reply(names: dict[int, str]) -> bytes:
+    """What the processor answers to GetDiracFilterSlots: a message per slot, the index left out for slot 0."""
+    out = b""
+    for index, name in names.items():
+        raw = name.encode()
+        message = (b"\x08" + bytes([index]) if index else b"") + b"\x12" + bytes([len(raw)]) + raw
+        out += b"\x0a" + bytes([len(message)]) + message
+    return out
+
+
+async def test_the_dirac_slot_names_are_read_whatever_their_length() -> None:
+    names = {0: "Movies", 1: "Music tuned for the evening", 2: "4dB current"}
+    session = RecordingSession(slot_reply(names))
+
+    assert await make_device(session).async_get_dirac_slot_names() == names
+    assert session.posts[0][0].endswith("/GetDiracFilterSlots")
+
+
+async def test_no_dirac_slot_names_are_reported_when_the_processor_cannot_be_reached() -> None:
+    class Unreachable:
+        def post(self, url: str, **_: Any) -> FakeAtlasPostResponse:
+            raise ClientConnectionError("no answer")
+
+    assert await make_device(Unreachable()).async_get_dirac_slot_names() == {}
+
+
+@pytest.mark.parametrize(
+    ("slot", "body"),
+    [(0, "1001"), (1, "08011001"), (2, "08021001"), (3, "08031001"), (200, "08c8011001")],
+)
+async def test_any_dirac_slot_can_be_selected(slot: int, body: str) -> None:
+    session = RecordingSession()
+
+    assert await make_device(session).async_set_dirac_filter_slot(slot) is True
+
+    assert session.posts == [("http://192.168.1.50:80/commands.v1.AtlasService/SetDiracFilterSlot", bytes.fromhex(body))]

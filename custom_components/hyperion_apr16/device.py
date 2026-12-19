@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, ClientWebSocketResponse
 
 from .config import APR16Config
 from .const import STATE_STREAM_PATH, STATE_STREAM_PORT, STREAM_CONNECT_TIMEOUT
+from .dirac import parse_slot_names, slot_payload
 from .helper import percent_to_db
 
 _LOG = logging.getLogger(__name__)
@@ -66,7 +66,12 @@ class Apr16:
             raise
 
     async def _send_atlas_request(self, endpoint: str, inner_payload: bytes = b"") -> str:
-        """Send a direct binary protocol request to the port 80 Atlas service."""
+        """Send a request to the port 80 Atlas service and return the reply as text."""
+        reply = await self._send_atlas_bytes(endpoint, inner_payload)
+        return reply.decode("utf-8", errors="replace")
+
+    async def _send_atlas_bytes(self, endpoint: str, inner_payload: bytes = b"") -> bytes:
+        """Send a direct binary protocol request to the port 80 Atlas service and return the raw reply."""
         url = f"http://{self.host}:80/commands.v1.AtlasService/{endpoint}"
         
         headers = {
@@ -91,43 +96,27 @@ class Apr16:
                 data=inner_payload, 
                 timeout=ClientTimeout(total=10)
             ) as response:
-                response_text = await response.text()
+                reply = await response.read()
                 if response.status >= 400:
-                    _LOG.error("Atlas RPC error response for %s: %s", endpoint, response_text)
+                    _LOG.error("Atlas RPC error response for %s: %s", endpoint, reply.decode("utf-8", errors="replace"))
                 response.raise_for_status()
-                return response_text
+                return reply
         except (ClientError, TimeoutError, OSError) as err:
             _LOG.error("Atlas request failed for %s: %s", url, err)
             raise
 
     # --- Dirac Methods for Port 80 Atlas Service ---
     
-    async def async_get_dirac_filter_slots(self) -> str:
-        """Fetch Dirac filter slots for status updates."""
+    async def async_get_dirac_slot_names(self) -> dict[int, str]:
+        """Read the names the user gave the Dirac slots, by slot index. Empty if they can't be read."""
         try:
-            return await self._send_atlas_request("GetDiracFilterSlots", b"")
+            reply = await self._send_atlas_bytes("GetDiracFilterSlots", b"")
         except (ClientError, TimeoutError, OSError, KeyError, ValueError) as err:
             _LOG.debug("GetDiracFilterSlots request failed: %s", err)
-            return ""
-
-    async def async_get_dirac_filter_slots_list(self) -> list[str]:
-        """Get the list of clean Dirac filter slot names for the select platform."""
-        try:
-            response_text = await self._send_atlas_request("GetDiracFilterSlots", b"")
-            # Extract text patterns matching the slot names
-            raw_matches = re.findall(r'([0-9a-zA-Z\s]+current)', response_text)
-            
-            slot_names = []
-            for match in raw_matches:
-                # Remove ASCII control characters (like \x0b) and trim whitespace
-                cleaned = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', match).strip()
-                if cleaned and cleaned not in slot_names:
-                    slot_names.append(cleaned)
-                    
-            return slot_names if slot_names else []
-        except (ClientError, TimeoutError, OSError, KeyError, ValueError) as err:
-            _LOG.debug("Failed to get Dirac filter slots list: %s", err)
-            return []
+            return {}
+        names = parse_slot_names(reply)
+        _LOG.debug("Dirac slot names: %s (reply: %s)", names, reply.hex())
+        return names
     
     async def async_get_dirac_active_slot(self) -> int:
         """Query the hardware live for the active Dirac slot index."""
@@ -186,17 +175,8 @@ class Apr16:
         return res is not None
 
     async def async_set_dirac_filter_slot(self, slot_index: int) -> bool:
-        """Switch active Dirac filter slot by index (0, 1, 2) using hex-decoded bytes."""
-        # Slot 0: \x10\x01 -> hex: 1001
-        # Slot 1: \x08\x01\x10\x01 -> hex: 08011001
-        # Slot 2: \x08\x02\x10\x01 -> hex: 08021001
-        payload_map = {
-            0: bytes.fromhex("1001"),
-            1: bytes.fromhex("08011001"),
-            2: bytes.fromhex("08021001"),
-        }
-        inner_payload = payload_map.get(slot_index, bytes.fromhex("1001"))
-        res = await self._send_atlas_request("SetDiracFilterSlot", inner_payload)
+        """Switch the active Dirac filter slot by its index."""
+        res = await self._send_atlas_request("SetDiracFilterSlot", slot_payload(slot_index))
         return res is not None
 
     async def async_set_dirac_filtering(self, enabled: bool) -> bool:
@@ -327,12 +307,8 @@ class Apr16:
         elif isinstance(video_detail_res, str):
             video_detail = video_detail_res
 
-        # Fetch Dirac slots safely during status updates
-        dirac_slots = ""
-        try:
-            dirac_slots = await self.async_get_dirac_filter_slots()
-        except (ClientError, TimeoutError, OSError, KeyError, ValueError) as err:
-            _LOG.debug("Could not fetch Dirac filter slots: %s", err)
+        # The Dirac slot names are nice to have: an empty answer means they could not be read
+        dirac_slot_names = await self.async_get_dirac_slot_names()
 
         return {
             "power": power,
@@ -351,7 +327,7 @@ class Apr16:
             "video_detail": video_detail,
             "video_format": video_format,
             "temperature": temperature,
-            "dirac_slots_raw": dirac_slots,
+            "dirac_slot_names": dirac_slot_names,
         }
 
     async def power_on(self) -> None:

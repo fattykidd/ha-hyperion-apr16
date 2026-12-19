@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, METER_CHANNELS
 from .coordinator import HyperionDataUpdateCoordinator
+from .dirac import slot_labels
 from .meter_entity import HyperionMeterEntity
 from .meters import LevelMeters
 
@@ -205,7 +206,6 @@ class HyperionSensor(HyperionBaseSensor):
             return None
         return data.get(self._key)
 
-import re
 
 
 class HyperionActiveDiracSlotSensor(CoordinatorEntity, SensorEntity):
@@ -235,25 +235,12 @@ class HyperionActiveDiracSlotSensor(CoordinatorEntity, SensorEntity):
         if not self.coordinator.data:
             return None
 
-        slot_idx = self.coordinator.data.get("active_slot", 0)
-        
-        # Default fallback slot names
-        slots = ["Slot 1", "Slot 2", "Slot 3"]
-        
-        # Parse custom slot names from raw payload identically to the select entity
-        if "dirac_slots_raw" in self.coordinator.data:
-            raw_text = self.coordinator.data["dirac_slots_raw"]
-            extracted_slots = re.findall(r'\x0b([^\x1a]+)\x1a', raw_text)
-            if extracted_slots:
-                cleaned = [s.strip() for s in extracted_slots if s.strip()]
-                if cleaned:
-                    slots = cleaned
-        elif "dirac_filter_slots" in self.coordinator.data:
-            slots = self.coordinator.data.get("dirac_filter_slots", slots)
+        slot_idx = self.coordinator.data.get("active_slot")
+        if not isinstance(slot_idx, int) or isinstance(slot_idx, bool) or slot_idx < 0:
+            return None
 
-        if isinstance(slot_idx, int) and 0 <= slot_idx < len(slots):
-            return slots[slot_idx]
-        return f"Slot {slot_idx + 1}"
+        names = self.coordinator.data.get("dirac_slot_names") or {}
+        return slot_labels(names, slot_idx).get(slot_idx)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -264,7 +251,7 @@ class HyperionActiveDiracSlotSensor(CoordinatorEntity, SensorEntity):
         return {
             "slot_index": self.coordinator.data.get("active_slot"),
             "dirac_active": self.coordinator.data.get("dirac_active"),
-            "available_slots": self.coordinator.data.get("dirac_filter_slots", []),
+            "available_slots": list(slot_labels(self.coordinator.data.get("dirac_slot_names") or {}).values()),
         }
 
 class HyperionOutputSensor(HyperionMeterEntity, SensorEntity):

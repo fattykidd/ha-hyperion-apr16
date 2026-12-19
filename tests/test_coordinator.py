@@ -34,6 +34,7 @@ def make_device() -> MagicMock:
     device.async_get_lipsync = AsyncMock(return_value={"delayMs": 0})
     device.async_get_dirac_active_slot = AsyncMock(return_value=1)
     device.async_get_dirac_filtering = AsyncMock(return_value=True)
+    device.async_get_dirac_slot_names = AsyncMock(return_value={0: "Movies", 1: "Music"})
     device.async_get_input_names = AsyncMock(return_value={1: "Apple TV", 2: "PS5"})
     device.async_get_max_volume = AsyncMock(return_value=75.0)
     device.async_get_power_on_volume = AsyncMock(return_value=35.0)
@@ -400,3 +401,23 @@ async def test_output_names_survive_a_refresh_over_rest(coordinator) -> None:
     await coordinator.async_refresh()
 
     assert coordinator.data["output_names"] == {1: "Front Left"}
+
+
+async def test_a_slot_without_a_known_name_makes_the_names_be_read_again(coordinator) -> None:
+    coordinator.data = {**coordinator.data, "dirac_slot_names": {0: "Movies", 1: "Music"}}
+    reads = coordinator.device.async_get_status.await_count
+
+    coordinator._on_dirac_state({"active_slot": 2})
+    await coordinator._refresh_task
+
+    assert coordinator.device.async_get_status.await_count > reads
+
+
+async def test_a_slot_with_a_known_name_does_not_make_the_names_be_read_again(coordinator) -> None:
+    coordinator.data = {**coordinator.data, "dirac_slot_names": {0: "Movies", 1: "Music"}}
+    reads = coordinator.device.async_get_status.await_count
+
+    coordinator._on_dirac_state({"active_slot": 0})
+
+    assert coordinator.device.async_get_status.await_count == reads
+    assert coordinator._refresh_task is None
