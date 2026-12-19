@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import HyperionDataUpdateCoordinator
+from .dirac import slot_labels
 from .meter_entity import HyperionMeterEntity
 from .meters import LevelMeters
 
@@ -46,18 +47,10 @@ async def async_setup_entry(
         HyperionResetPeaksButton(data["meters"], entry),
     ]
 
-    # Fetch custom slot names dynamically on setup for stateless slot buttons
-    try:
-        slot_names = coordinator.data.get("dirac_filter_slots", [])
-        if not slot_names:
-            slot_names = await device.async_get_dirac_filter_slots_list()
-
-        for idx, slot_name in enumerate(slot_names):
-            # Strict safety guard: never create a button for status log strings
-            if slot_name and "retrieved" not in slot_name.lower():
-                buttons.append(HyperionDiracSlotButton(coordinator, device, entry, slot_name, idx))
-    except (ClientError, TimeoutError, OSError, KeyError, ValueError) as err:
-        _LOG.warning("Failed to fetch dynamic Dirac slots for buttons: %s", err)
+    # One stateless button per Dirac slot the user has named
+    slot_names = (coordinator.data or {}).get("dirac_slot_names") or await device.async_get_dirac_slot_names()
+    for index, label in slot_labels(slot_names).items():
+        buttons.append(HyperionDiracSlotButton(coordinator, device, entry, label, index))
 
     async_add_entities(buttons)
 

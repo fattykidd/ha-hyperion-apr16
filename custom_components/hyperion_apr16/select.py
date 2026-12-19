@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from aiohttp import ClientError
@@ -15,6 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import HyperionDataUpdateCoordinator
+from .dirac import slot_labels
 
 _LOG = logging.getLogger(__name__)
 #_LOGGER = logging.getLogger(__name__)
@@ -42,13 +42,6 @@ async def async_setup_entry(
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
     device = data["device"]
-
-    # Pull the exact slot list from coordinator data, with a safe fallback
-    (
-        coordinator.data.get("dirac_filter_slots")
-        if coordinator.data
-        else None
-    ) or ["Slot 0", "Slot 1", "Slot 2"]
 
     async_add_entities([
         HyperionAudioModeSelect(coordinator, device, entry),
@@ -108,43 +101,39 @@ class HyperionDiracSlotSelect(HyperionBaseSelect):
 
     def __init__(self, coordinator, device, entry) -> None:
         super().__init__(coordinator, device, entry, "active_slot", "Dirac Filter Slot")
-        self._attr_options = ["Slot 1", "Slot 2", "Slot 3"]
+        self._labels: dict[int, str] = {}
+        self._refresh_labels()
+
+    def _refresh_labels(self) -> None:
+        """Work out the options from the slot names the processor reported."""
+        data = self.coordinator.data or {}
+        self._labels = slot_labels(data.get("dirac_slot_names") or {}, data.get("active_slot"))
+        self._attr_options = list(self._labels.values())
 
     @property
     def current_option(self) -> str | None:
-        """Return the currently selected slot by mapping the active_slot index to options."""
+        """Return the label of the active slot."""
         if not self.coordinator.data:
             return None
-
-        slot_idx = self.coordinator.data.get("active_slot", 0)
-        if isinstance(slot_idx, int) and 0 <= slot_idx < len(self._attr_options):
-            return self._attr_options[slot_idx]
-        return None
+        return self._labels.get(self.coordinator.data.get("active_slot"))
 
     def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator and parse slot names by delimiters."""
-        if self.coordinator.data and "dirac_slots_raw" in self.coordinator.data:
-            raw_text = self.coordinator.data["dirac_slots_raw"]
-            
-            # Extract everything strictly bounded between \x0b and \x1a
-            extracted_slots = re.findall(r'\x0b([^\x1a]+)\x1a', raw_text)
-            
-            if extracted_slots:
-                cleaned = [s.strip() for s in extracted_slots if s.strip()]
-                if cleaned:
-                    self._attr_options = cleaned
-                    
+        """Rebuild the options from the slot names in the new data."""
+        self._refresh_labels()
         super()._handle_coordinator_update()
 
     async def async_select_option(self, option: str) -> None:
-        """Change the active slot index by matching the selected custom name."""
-        slots = self.options
+        """Switch to the slot with the selected name."""
+        slot_index = next((index for index, label in self._labels.items() if label == option), None)
+        if slot_index is None:
+            _LOG.error("Unknown Dirac slot selected: %s", option)
+            return
+
         try:
-            slot_index = slots.index(option)
-        except ValueError:
-            slot_index = 0
-            
-        await self._device.async_set_dirac_filter_slot(slot_index)
-        
+            await self._device.async_set_dirac_filter_slot(slot_index)
+        except (ClientError, OSError) as err:
+            _LOG.error("Failed to switch to Dirac slot %s: %s", option, err)
+            return
+
         # Request an immediate refresh so the coordinator fetches the new live active_slot
         await self.coordinator.async_request_refresh()

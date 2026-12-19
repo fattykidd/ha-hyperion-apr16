@@ -39,7 +39,7 @@ async def setup_integration(hass: HomeAssistant, processor: dict):
         ),
     ):
         device = mock_client_class.return_value
-        device.async_get_dirac_filter_slots_list = AsyncMock(return_value=[])  # asked by the button platform
+        device.async_get_dirac_slot_names = AsyncMock(return_value={})  # asked by the button platform
         device.async_set_loudness = AsyncMock(return_value=True)
         device.async_set_dirac_filtering = AsyncMock(
             side_effect=lambda enabled: processor.update(dirac_active=enabled)

@@ -4,20 +4,46 @@ All notable changes to this integration are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Earlier releases are listed on the
 [releases page](https://github.com/fattykidd/ha-hyperion-apr16/releases).
 
+## [0.4.1] - 2026-12-19
+
+### Fixed
+
+- **Dirac slot names.** A slot is now shown under whatever name you gave it, however long, and any slot number
+  works. Before, only names of exactly 11 characters (or ending in "current") were recognised, so a new
+  calibration could leave the **Dirac Filter Slot** select, the **Active Dirac Slot** sensor and the slot buttons
+  unable to read it. Choosing a slot in the select or with a button now switches to that exact slot; it used to
+  fall back to the first slot when the name was not recognised.
+- When the processor reports a slot the integration has no name for, for example right after a new calibration,
+  the names are read again straight away instead of at the next full refresh.
+
+### Notes
+
+- If two slots have the same name, the select tells them apart by adding the slot number, for example
+  `Movies (slot 2)`.
+- The slot buttons are created when the integration loads. If you add a slot, reload the integration to get its
+  button.
+
 ## [0.4.0] - 2026-11-22
 
 ### Added
 
-- **Level meters.** A **Level Meters** switch starts the processor's live meters, and they switch themselves off after 10 minutes. While they run there are 16 sensors, **Level Output 1** to **Level Output 16**, showing the level at each output in dB (-96 is silence), and 16 peak-hold sensors, **Peak Output 1** to **Peak Output 16**, that keep the highest level seen. Use them to check that nothing clips while you play something loud. The sensors are named after the speaker the processor has on each output, for example **Level Sub 1** or **Peak Upper Front Left**, and follow it if you change your speaker layout. An entity id is fixed when the sensor is first created, for example `sensor.hyperion_apr_16_peak_sub_1`, and doesn't change afterwards.
+- **Level meters.** A **Level Meters** switch starts the processor's live meters, and they switch themselves off
+  after 10 minutes. While they run there are 16 sensors, **Level Output 1** to **Level Output 16**, showing the
+  level at each output in dB (-96 is silence), and 16 peak-hold sensors, **Peak Output 1** to **Peak Output 16**,
+  that keep the highest level seen. Use them to check that nothing clips while you play something loud.
+  The sensors are named after the speaker the processor has on each output, for example **Level Sub 1** or
+  **Peak Upper Front Left**, and follow it if you change your speaker layout. Their entity ids stay
+  `..._level_output_1` and so on.
 - **Reset Peaks** button, which clears the held peaks.
 - The meters are throttled: a level is shown again only once it has moved 3 dB, and nothing changes more than
   once a second. The peak-hold still sees every reading, so a short spike is not missed.
 
 ### Notes
 
-- Nothing is requested from the processor while the Level Meters switch is off. The level sensors then have no value, and the peak sensors keep their last value until you press **Reset Peaks**.
+- Nothing is requested from the processor while the Level Meters switch is off. The level sensors then have no
+  value, and the peak sensors keep their last value until you press **Reset Peaks**.
 - Output N is the output labelled N on the processor's web page, and the speaker with id N is the one on it.
-An output with no speaker is simply called **Output N**.
+  An output with no speaker is simply called **Output N**.
 
 ## [0.3.5] - 2026-11-21
 

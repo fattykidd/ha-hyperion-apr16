@@ -39,7 +39,7 @@ async def stream(hass: HomeAssistant):
         ),
     ):
         device = mock_client_class.return_value
-        device.async_get_dirac_filter_slots_list = AsyncMock(return_value=[])
+        device.async_get_dirac_slot_names = AsyncMock(return_value={})
         device.async_open_meter_stream = stream
 
         assert await hass.config_entries.async_setup(ENTRY_ID)

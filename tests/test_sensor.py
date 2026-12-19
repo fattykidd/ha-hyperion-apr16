@@ -41,7 +41,7 @@ async def integration(hass: HomeAssistant):
             "custom_components.hyperion_apr16.coordinator.HyperionDataUpdateCoordinator.async_start_streams"
         ),
     ):
-        mock_client_class.return_value.async_get_dirac_filter_slots_list.return_value = []
+        mock_client_class.return_value.async_get_dirac_slot_names.return_value = {}
         assert await hass.config_entries.async_setup(ENTRY_ID)
         await hass.async_block_till_done()
         yield entry
